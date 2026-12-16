@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pandas
+openpyxl
+sqlalchemy
+psycopg
+alembic
+python-dotenv
+pytest

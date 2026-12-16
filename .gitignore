@@ -1,0 +1,80 @@
+# Environment variables (never commit real secrets or credentials)
+.env
+.env.*
+!.env.example
+
+# Python virtual environments
+venv/
+.venv/
+env/
+ENV/
+.Python
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+.settings/
+*.sublime-workspace
+*.sublime-project
+
+# OS temporary files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Application and server logs
+logs/
+*.log
+*.log.*
+
+# Restaurant data directories (keep directories via .gitkeep, ignore all data contents)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/rejected/*
+!data/rejected/.gitkeep
+
+# Restaurant Excel/CSV/tabular data files (safety net across the repository)
+*.xlsx
+*.xls
+*.xlsm
+*.xlsb
+*.csv
+*.tsv
+*.parquet
+
+# Database dumps and backups (allow tracked schema/migration .sql files)
+dumps/
+backups/
+*.dump
+*.bak
+*.backup
+*.sql.gz
+*.sql.bz2
+*.sql.zip
+*dump*.sql
+*backup*.sql
+*.sqlite
+*.sqlite3
+*.db
