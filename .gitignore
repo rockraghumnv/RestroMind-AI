@@ -56,11 +56,7 @@ data/rejected/*
 !data/rejected/.gitkeep
 
 # Restaurant Excel/CSV/tabular data files (safety net across the repository)
-*.xlsx
-*.xls
-*.xlsm
-*.xlsb
-*.csv
+
 *.tsv
 *.parquet
 
