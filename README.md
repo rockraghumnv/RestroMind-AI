@@ -2,6 +2,10 @@
 
 RestroMind AI is an intelligent restaurant analytics assistant built for restaurant owners and operations teams. You can ask everyday business questions in plain English through **Telegram**, get clear verified answers and charts, and download easy-to-read **PDF reports** whenever a table or comparison needs deeper detail.
 
+### Live Links
+- **Live Demo Video**: [Watch Demo on YouTube](https://youtu.be/Ua9zS4RUt9s)
+- **Live Telegram Bot**: [Chat with @RestroMind_AI_bot](https://web.telegram.org/k/#@RestroMind_AI_bot)
+
 ---
 
 ## Why a Relational Database (and Not a Vector Database)?
