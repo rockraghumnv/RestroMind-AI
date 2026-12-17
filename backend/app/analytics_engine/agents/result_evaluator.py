@@ -12,12 +12,11 @@ from .models import AnalyticalPlan, EvidenceLedger, ResultGapDecision, SQLTaskAr
 logger = logging.getLogger(__name__)
 
 _EVALUATOR_SYSTEM_PROMPT = """You are Agent 7 (Result Evaluation Agent) for RestroMind AI.
-Evaluate whether the executed PostgreSQL datasets sufficiently answer the user's question and analytical plan.
+Evaluate whether the executed query results sufficiently answer the user's question when a task failed or returned zero rows.
 Rules:
-1. Check if returned datasets contain the metrics/periods/dimensions required by the question.
-2. Only request additional queries (`is_sufficient=false`) when a concrete analytical gap exists that a new query can fill (e.g., comparison period missing or primary driver query returned empty because a filter was too narrow).
-3. Do NOT request redundant queries when 0 rows genuinely reflects no matching exceptions (e.g., 0 overdue invoices or 0 short payouts), or when data returned cleanly answers the question.
-4. Maximum 2 follow-up sub_questions.
+1. Only request a follow-up query (`is_sufficient=false`) if a failed task needs an alternative framing or an empty result came from an overly narrow filter.
+2. NEVER request extra queries on unrelated topics (for example, do not request purchase invoices when asked about Zomato payouts vs sales).
+3. Maximum 1 follow-up sub_question. Use plain business English (no SQL/table/column names).
 Return JSON matching ResultGapDecision."""
 
 
@@ -54,14 +53,19 @@ class ResultEvaluationAgent:
             if int(res.get("row_count", 0)) == 0:
                 quality_flags.append(f"Task {et.task_id} returned 0 rows.")
 
-        # Trigger optional LLM gap evaluation only for multi-query/complex plans or partial failures
+        # Only invoke optional LLM gap review if a task failed or unexpectedly returned 0 rows.
+        # When all planned SQL tasks executed cleanly with rows, skip extra gap LLM calls for speed.
         should_call_llm = (
             allow_llm_gap_check
             and self._provider is not None
             and replan_attempts < max_replan_attempts
-            and (len(failed_tasks) > 0 or plan.requires_multi_query or any(
-                (t.execution_result or {}).get("row_count", 0) == 0 for t in executed_tasks
-            ))
+            and (
+                len(failed_tasks) > 0
+                or (
+                    len(executed_tasks) > 0
+                    and all(int((t.execution_result or {}).get("row_count", 0)) == 0 for t in executed_tasks)
+                )
+            )
         )
 
         if not should_call_llm:

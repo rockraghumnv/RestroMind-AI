@@ -211,8 +211,20 @@ class TelegramAnalyticsHandlers:
                 telegram_chat_id=auth.telegram_chat_id,
                 thread_id=thread_id,
             )
+            last_status_text = ["Analyzing your request..."]
+
+            async def _on_progress(status_msg: str) -> None:
+                if status_msg == last_status_text[0]:
+                    return
+                last_status_text[0] = status_msg
+                try:
+                    await ack_msg.edit_text(status_msg)
+                    await context.bot.send_chat_action(chat_id=chat.id, action=ChatAction.TYPING)
+                except Exception:
+                    pass
+
             try:
-                response = await self._orchestrator.handle_message(req)
+                response = await self._orchestrator.handle_message(req, on_progress=_on_progress)
             except Exception:
                 logger.exception("Unhandled orchestration failure request_id=%s", req.request_id)
                 await _safe_delete_ack(ack_msg)

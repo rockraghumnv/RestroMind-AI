@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
 from .models import AnalyticsChatRequest, AnalyticsChatResponse
-from .nodes import AnalyticsGraphNodes, GraphWorkflowDeps, state_to_chat_response
+from .nodes import (
+    AnalyticsGraphNodes,
+    GraphWorkflowDeps,
+    register_progress_callback,
+    state_to_chat_response,
+    unregister_progress_callback,
+)
 from .routing import (
     route_after_answer,
     route_after_auth,
@@ -132,6 +139,7 @@ def build_analytics_graph(
         {
             "analytics_planning": "analytics_planning",
             "analytics_insight": "analytics_insight",
+            "report_decision": "report_decision",
             "error_response": "error_response",
         },
     )
@@ -187,7 +195,12 @@ class AgenticAnalyticsOrchestrator:
     def compiled_graph(self):
         return self._graph
 
-    async def handle_message(self, request: AnalyticsChatRequest) -> AnalyticsChatResponse:
+    async def handle_message(
+        self,
+        request: AnalyticsChatRequest,
+        *,
+        on_progress: Callable[[str], Awaitable[None]] | None = None,
+    ) -> AnalyticsChatResponse:
         """Execute one conversational turn under thread checkpointing and recursion cap."""
         initial_input: AgentGraphState = {
             "request_id": request.request_id,
@@ -201,5 +214,9 @@ class AgenticAnalyticsOrchestrator:
             "configurable": {"thread_id": request.thread_id},
             "recursion_limit": self._deps.runtime_config.recursion_limit,
         }
-        final_state = await self._graph.ainvoke(initial_input, config=run_config)
+        register_progress_callback(request.request_id, on_progress)
+        try:
+            final_state = await self._graph.ainvoke(initial_input, config=run_config)
+        finally:
+            unregister_progress_callback(request.request_id)
         return state_to_chat_response(final_state, thread_id=request.thread_id)

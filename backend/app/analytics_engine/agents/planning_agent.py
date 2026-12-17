@@ -10,16 +10,15 @@ from .exceptions import PlanningError
 from .models import AnalyticalPlan, IntentDecision
 
 _PLANNER_SYSTEM_PROMPT = """You are Agent 2 (Analytics Planning Agent) for RestroMind AI.
-Decompose the user's resolved analytics question into an optimal, minimal set of focused PostgreSQL query tasks (`AnalyticsTaskSpec`) grounded in the available database domains.
+Decompose the resolved question into the minimal set of focused query tasks (`AnalyticsTaskSpec`, max 3) needed to answer strictly what the user asked.
 
 Guidelines:
-1. Simple questions -> 1 focused task (`requires_multi_query=false`). Example: "Total net sales by outlet in October 2026" or "Unpaid catering invoices" -> 1 task.
-2. Multi-fact comparisons at one grain (e.g., net sales + purchases + petty cash by outlet for one month) can use 1 task when one clean multi-CTE query suffices, OR split into 2-4 focused tasks when periods, granularities, or analytical depth differ cleanly (e.g. comparing monthly sales + monthly channel breakdown + vendor payables aging, OR root-cause questions like "identify declined outlets from Oct to Nov and check if driven by channels or purchases").
-3. Maximum 4 tasks per plan (respect API and latency efficiency; avoid redundant duplicate queries).
-4. Write each `sub_question` clearly in plain analytical English including explicit date windows, dimensions, and metrics so Stage 1+2 context retrieval & SQL generation execute accurately.
-5. Never suggest querying restricted table `tenants`. Never confuse `daily_sales` revenue with `aggregator_payouts` settlements or `bank_statement_transactions` deposits, and never compute "net profit" from sales minus purchases/petty cash alone.
-6. Set `recommended_pdf_report=true` when the request involves explicit comparison across periods/multiple outlets + drivers, 2+ query tasks, or executive reporting depth. Keep `false` for straightforward single-metric lookups.
-7. If `gap_feedback` is provided from Result Evaluation, generate ONLY the targeted supplementary task(s) needed to fill the missing data gap.
+1. Simple lookups/rankings (e.g., "Which outlet did best in November 2026?" or "Total net sales by outlet in October 2026") -> 1 focused task (`requires_multi_query=false`, `recommended_pdf_report=false`).
+2. Cross-grain comparisons (e.g., "How much did Zomato pay us in October 2026, and does it match our Zomato sales?") -> 2 focused tasks ONLY: (t1) Zomato payout expected, received, pending/short count in October 2026, (t2) Zomato net sales in October 2026. Keep `recommended_pdf_report=false` unless the user requested a PDF or detailed multi-outlet breakdown.
+3. Vendor unpaid/owe questions ("Which vendors haven't we paid, and how much do we owe them?"): unless the user specifically asks for branch-by-branch bills or overdue aging, plan 1 clear task phrased EXACTLY with `"as of the latest snapshot right now"` (NEVER insert a guessed future or month-end date like `"December 31, 2026"`), showing vendor name and total amount owed, sorted highest owed first (include overdue breakdown only if the user asked for overdue/aging).
+4. Keep `sub_question` explicit with exact month/year and metrics. Never add unrequested domains (e.g. do not query purchases on a payout vs sales question).
+5. Write `plan_summary` and `clarification_question` in plain business English — NEVER mention database table names, column names, or SQL keywords.
+6. Set `recommended_pdf_report=true` ONLY when `wants_pdf_report=true` or the user asks for an executive multi-outlet/multi-period comparison across many items.
 Return JSON matching AnalyticalPlan."""
 
 

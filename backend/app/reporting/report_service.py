@@ -31,6 +31,76 @@ from .report_models import (
 logger = logging.getLogger(__name__)
 
 
+_FRIENDLY_COLUMN_LABELS: dict[str, str] = {
+    "outlet_name": "Outlet",
+    "outlet_code": "Outlet Code",
+    "vendor_name": "Vendor",
+    "vendor_code": "Vendor Code",
+    "vendor_gstin": "GSTIN",
+    "aggregator": "Delivery Partner",
+    "channel": "Sales Channel",
+    "net_sales": "Net Sales",
+    "gross_sales": "Gross Sales",
+    "discounts": "Discounts",
+    "taxes": "Taxes",
+    "payout_expected": "Expected Payout",
+    "expected_amount": "Expected Payout",
+    "amount_received": "Amount Received",
+    "received_amount": "Amount Received",
+    "difference": "Difference",
+    "outstanding_amount": "Total Owed",
+    "total_owed": "Total Owed",
+    "not_yet_due": "Not Yet Due",
+    "overdue_1_30_days": "Overdue (1-30 Days)",
+    "overdue_31_60_days": "Overdue (31-60 Days)",
+    "overdue_61_90_days": "Overdue (61-90 Days)",
+    "overdue_90_plus_days": "Overdue (90+ Days)",
+    "total_overdue": "Total Overdue",
+    "invoice_total": "Invoice Total",
+    "amount_paid": "Amount Paid",
+    "balance_due": "Balance Due",
+    "balance": "Balance",
+    "amount": "Amount",
+    "as_of_date": "As Of Date",
+    "payout_date": "Payout Date",
+    "sale_date": "Sale Date",
+    "invoice_date": "Invoice Date",
+    "due_date": "Due Date",
+    "expense_date": "Expense Date",
+    "status": "Status",
+    "settlement_status": "Settlement Status",
+    "bill_to_label": "Billed Location",
+    "client_name": "Client",
+    "payment_terms": "Payment Terms",
+    "category": "Category",
+}
+
+_TECHNICAL_NOTE_TOKENS: tuple[str, ...] = (
+    "task t",
+    "vendor_payable_snapshots",
+    "purchase_invoices",
+    "aggregator_payouts",
+    "daily_sales",
+    "catering_invoices",
+    "bank_statement_transactions",
+    "cash_handling_accounts",
+    "bill_to_label",
+    "tenant_id",
+    "payout_expected",
+    "amount_received",
+    "as_of_date",
+    "is_opening_balance",
+)
+
+
+def prettify_column_label(col_name: str) -> str:
+    """Convert raw SQL identifiers cleanly into readable restaurant business headers."""
+    low = col_name.lower().strip()
+    if low in _FRIENDLY_COLUMN_LABELS:
+        return _FRIENDLY_COLUMN_LABELS[low]
+    return low.replace("_", " ").title()
+
+
 def _sanitize_filename(text: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", text).strip("_").lower()
     return (slug[:48] or "restromind_report")
@@ -50,12 +120,12 @@ def _extract_chart_specs(
             continue
 
         labels: list[str] = []
-        series: dict[str, list[float]] = {vc: [] for vc in rec.value_columns}
+        series: dict[str, list[float]] = {prettify_column_label(vc): [] for vc in rec.value_columns}
         for row in rows:
             labels.append(str(row.get(rec.label_column) or "N/A"))
             for vc in rec.value_columns:
                 dec = _to_decimal(row.get(vc))
-                series[vc].append(float(dec) if dec is not None else 0.0)
+                series[prettify_column_label(vc)].append(float(dec) if dec is not None else 0.0)
 
         specs.append(
             ReportChartSpec(
@@ -111,7 +181,7 @@ def _format_table_from_task(task: SQLTaskArtifact, *, max_rows: int = 80) -> Rep
         for c in cols:
             raw_v = row.get(c)
             if raw_v is None:
-                row_cells.append("NULL")
+                row_cells.append("Pending / Not Recorded")
                 continue
             dec: Decimal | None = _to_decimal(raw_v) if not any(
                 skip in c.lower() for skip in ("code", "id", "date", "phone", "gst")
@@ -123,13 +193,14 @@ def _format_table_from_task(task: SQLTaskArtifact, *, max_rows: int = 80) -> Rep
                 row_cells.append(str(raw_v))
         formatted_rows.append(row_cells)
 
-    caption = f"Source tables: {', '.join(task.relevant_tables)} | Total rows: {len(raw_rows)}"
+    caption = f"Showing {len(formatted_rows)} of {len(raw_rows)} records"
     if len(raw_rows) > max_rows:
-        caption += f" (showing top {max_rows} rows)"
+        caption = f"Showing top {max_rows} of {len(raw_rows)} records"
 
+    clean_purpose = (task.purpose or "Detailed Breakdown").strip().rstrip(".")
     return ReportTableData(
-        title=f"Dataset {task.task_id.upper()}: {task.purpose}",
-        columns=[c.replace("_", " ").title() for c in cols],
+        title=clean_purpose,
+        columns=[prettify_column_label(c) for c in cols],
         rows=formatted_rows,
         caption=caption,
     )
@@ -200,7 +271,12 @@ class PDFReportService:
                 tables.append(tbl)
 
         charts = _extract_chart_specs(content, tasks_by_id)
-        limitations = list(dict.fromkeys([*content.limitations, *insights.data_limitations, *ledger.warnings]))
+        raw_limitations = [*content.limitations, *insights.data_limitations]
+        for warn in ledger.warnings:
+            w_low = warn.lower()
+            if not any(tok in w_low for tok in _TECHNICAL_NOTE_TOKENS):
+                raw_limitations.append(warn)
+        limitations = list(dict.fromkeys(raw_limitations))
         recommendations = list(dict.fromkeys([*content.recommendations, *insights.recommended_actions]))
 
         request = ReportBuildRequest(

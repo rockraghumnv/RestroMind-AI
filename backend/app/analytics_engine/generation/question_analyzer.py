@@ -143,6 +143,17 @@ def _extract_date_range(q_low: str) -> DateRangeSpec | None:
             grain="day",
         )
 
+    if re.search(r"\blast\s+month\b", q_low):
+        today = date.today()
+        prev_month_last = today.replace(day=1) - timedelta(days=1)
+        prev_month_first = prev_month_last.replace(day=1)
+        return DateRangeSpec(
+            start_date=prev_month_first.isoformat(),
+            end_date_exclusive=(prev_month_last + timedelta(days=1)).isoformat(),
+            raw_expression="last month",
+            grain="month",
+        )
+
     for rel in ("right now", "as of now", "currently", "today", "latest"):
         if re.search(rf"\b{re.escape(rel)}\b", q_low):
             return DateRangeSpec(

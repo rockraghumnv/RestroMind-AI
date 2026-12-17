@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 import logging
 import time
@@ -43,6 +44,28 @@ from .models import AnalyticsChatResponse
 from .state import AgentGraphState
 
 logger = logging.getLogger(__name__)
+
+ProgressCallback = Callable[[str], Awaitable[None]]
+_PROGRESS_CALLBACKS: dict[str, ProgressCallback] = {}
+
+
+def register_progress_callback(request_id: str, cb: ProgressCallback | None) -> None:
+    if cb is not None and request_id:
+        _PROGRESS_CALLBACKS[request_id] = cb
+
+
+def unregister_progress_callback(request_id: str) -> None:
+    _PROGRESS_CALLBACKS.pop(request_id, None)
+
+
+async def _emit_progress(state: AgentGraphState, message: str) -> None:
+    req_id = state.get("request_id") or ""
+    cb = _PROGRESS_CALLBACKS.get(req_id)
+    if cb is not None:
+        try:
+            await cb(message)
+        except Exception:
+            pass
 
 
 def is_quota_error(exc: BaseException | None) -> bool:
@@ -217,8 +240,9 @@ class AnalyticsGraphNodes:
         ]
         prior_tasks = state.get("prior_sql_tasks") or []
         has_prior_data = any(t.get("status") == "executed" for t in prior_tasks) and bool(
-            state.get("evidence_ledger") and state.get("insights")
+            state.get("evidence_ledger")
         )
+        await _emit_progress(state, "Understanding your question...")
         t0 = time.perf_counter()
         try:
             decision, usage, meta = await asyncio.to_thread(
@@ -470,6 +494,7 @@ class AnalyticsGraphNodes:
 
     async def readonly_execution(self, state: AgentGraphState) -> dict[str, Any]:
         """Run Agent 6 (ReadOnlyPostgreSQLExecutor)."""
+        await _emit_progress(state, "Checking your restaurant numbers...")
         tasks = [SQLTaskArtifact.model_validate(t) for t in (state.get("sql_tasks") or [])]
         updated = await asyncio.to_thread(
             self._d.sql_exec_agent.run_batch,
@@ -516,12 +541,36 @@ class AnalyticsGraphNodes:
             and replan_attempts < max_replan
         )
         executed_count = sum(1 for t in tasks if t.status == "executed")
+        projected_pdf = decide_pdf_report(
+            intent=intent,
+            plan=plan,
+            tasks=tasks,
+            ledger=ledger,
+            report_auto_generation=self._d.runtime_config.report_auto_generation,
+            max_display_rows=self._d.runtime_config.max_display_rows,
+        )
+        q_low = intent.resolved_question.lower()
+        needs_deep_insight = (
+            plan.requires_multi_query
+            or projected_pdf.should_generate_pdf
+            or ledger.row_count_total > 12
+            or any(
+                w in q_low
+                for w in ("why", "explain", "reason", "cause", "decline", "compare", "match", "driver")
+            )
+        )
+        next_route = (
+            "error"
+            if (executed_count == 0 and not needs_replan)
+            else ("insight" if needs_deep_insight else "direct_answer")
+        )
         return {
             "evidence_ledger": ledger.model_dump(mode="json"),
+            "insights": None,
             "result_gap_decision": gap_decision.model_dump(mode="json"),
             "warnings": list(ledger.warnings),
             "is_replan_pass": needs_replan,
-            "route_decision": "error" if (executed_count == 0 and not needs_replan) else "evaluate_ok",
+            "route_decision": next_route,
             "errors": (
                 [t.error_message for t in tasks if t.error_message]
                 if executed_count == 0 and not needs_replan
@@ -532,6 +581,7 @@ class AnalyticsGraphNodes:
 
     async def analytics_insight(self, state: AgentGraphState) -> dict[str, Any]:
         """Run Agent 8 (Gemini Analytics & Insight Agent)."""
+        await _emit_progress(state, "Analyzing patterns and preparing insights...")
         intent = IntentDecision.model_validate(state["intent"])
         plan = AnalyticalPlan.model_validate(state["analytical_plan"])
         ledger = EvidenceLedger.model_validate(state["evidence_ledger"])
@@ -609,13 +659,14 @@ class AnalyticsGraphNodes:
 
     async def answer_generation(self, state: AgentGraphState) -> dict[str, Any]:
         """Run Agent 9 (Gemini Answer Generation Agent — NO pure-Python template fallback)."""
+        await _emit_progress(state, "Writing your answer...")
         intent = IntentDecision.model_validate(state["intent"])
         history = [
             ConversationTurn.model_validate(t)
             for t in (state.get("conversation_history") or [])
         ]
         ledger = EvidenceLedger.model_validate(state["evidence_ledger"])
-        insights = InsightReport.model_validate(state["insights"])
+        insights = InsightReport.model_validate(state["insights"]) if state.get("insights") else None
         r_decision = ReportDecision.model_validate(state["report_decision"])
 
         t0 = time.perf_counter()
@@ -650,11 +701,21 @@ class AnalyticsGraphNodes:
 
     async def report_content(self, state: AgentGraphState) -> dict[str, Any]:
         """Prepare structured narrative & verified chart specs for PDF generation via Gemini."""
+        await _emit_progress(state, "Generating your PDF report...")
         intent = IntentDecision.model_validate(state["intent"])
         decision = ReportDecision.model_validate(state["report_decision"])
         tasks = [SQLTaskArtifact.model_validate(t) for t in (state.get("sql_tasks") or [])]
         ledger = EvidenceLedger.model_validate(state["evidence_ledger"])
-        insights = InsightReport.model_validate(state["insights"])
+        insights = (
+            InsightReport.model_validate(state["insights"])
+            if state.get("insights")
+            else InsightReport(
+                executive_overview=decision.report_title,
+                findings=[],
+                data_limitations=[],
+                recommended_actions=[],
+            )
+        )
 
         t0 = time.perf_counter()
         try:
@@ -699,7 +760,11 @@ class AnalyticsGraphNodes:
         decision = ReportDecision.model_validate(state["report_decision"])
         tasks = [SQLTaskArtifact.model_validate(t) for t in (state.get("sql_tasks") or [])]
         ledger = EvidenceLedger.model_validate(state["evidence_ledger"])
-        insights = InsightReport.model_validate(state["insights"])
+        insights = (
+            InsightReport.model_validate(state["insights"])
+            if state.get("insights")
+            else InsightReport(executive_overview=decision.report_title)
+        )
 
         try:
             artifact = await asyncio.to_thread(

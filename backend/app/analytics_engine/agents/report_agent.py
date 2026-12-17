@@ -18,18 +18,14 @@ from .models import (
 )
 
 _REPORT_CONTENT_SYSTEM_PROMPT = """You are the Report Content Agent for RestroMind AI.
-Prepare a structured, executive-ready PDF report outline using ONLY verified PostgreSQL datasets, EvidenceLedger items, and InsightReport findings.
+Prepare an executive PDF report outline using ONLY verified datasets and findings.
 
 Rules:
 1. Do NOT invent metrics, tables, or chart data.
-2. Only add sections relevant to the question and executed data (do NOT pad with irrelevant boilerplate).
-3. For `chart_recommendations`, choose 1-3 charts that genuinely visualize returned datasets:
-   - `source_task_id` MUST exist in `dataset_summaries`.
-   - `label_column` MUST be a real column name in that task's `columns`.
-   - `value_columns` MUST be real numeric column names in that task's `columns`.
-   - Prefer `bar` for ranking outlets/vendors/categories, `grouped_bar` for outlet vs sales/purchases/petty_cash or expected vs received comparisons, `line` for date trends.
-4. Cite verified `evidence_ids` from `evidence_ledger`.
-5. Include clear limitations (e.g., purchase invoices != COGS/net profit; unreceived settlements remain NULL) and concise methodology definitions for metrics queried.
+2. Use 100% PLAIN BUSINESS ENGLISH suitable for a non-technical restaurant owner. NEVER mention database table names, column names (e.g. payout_expected, net_sales, outstanding_amount), SQL queries, or internal IDs (t1, E1).
+3. Keep sections crisp and focused solely on what the user asked.
+4. For `chart_recommendations`, pick 1-2 helpful charts where `source_task_id`, `label_column`, and `value_columns` match exact keys from `dataset_summaries`, while keeping `title` and `y_axis_label` in plain business English (e.g. "Zomato Sales vs Payouts", "Amount (INR)").
+5. State business caveats cleanly (e.g., pending settlements not yet received are shown as pending rather than zero; gross sales/purchases alone do not measure net profit).
 Return JSON matching ReportContentDraft."""
 
 
@@ -58,22 +54,19 @@ def decide_pdf_report(
         reasons.append("User explicitly requested a PDF/detailed report.")
 
     if report_auto_generation:
-        if len(executed) >= 2:
-            reasons.append(f"Executed {len(executed)} complementary analytical queries.")
-        if plan.recommended_pdf_report:
-            reasons.append("Analytics plan identified multi-faceted executive comparison depth.")
-        if len(intent.comparisons) >= 1 and ledger.row_count_total >= 8:
-            reasons.append("Comparative multi-entity/period analysis across >= 8 rows.")
         if ledger.row_count_total > max_display_rows:
             reasons.append(
-                f"Returned {ledger.row_count_total} total rows exceeding Telegram inline display cap ({max_display_rows})."
+                f"Returned {ledger.row_count_total} records exceeding concise chat display limit ({max_display_rows})."
             )
-        # Check multi-metric cross-outlet table (e.g. >= 3 metric columns across >= 6 rows)
-        for ds in ledger.dataset_summaries:
-            cols = ds.get("columns", [])
-            if len(cols) >= 4 and int(ds.get("row_count", 0)) >= 6:
-                reasons.append("Multi-dimensional multi-column dataset well-suited for tabular & chart PDF layout.")
-                break
+        elif plan.recommended_pdf_report and ledger.row_count_total >= 8:
+            reasons.append("Comprehensive multi-entity comparison suited for a formatted PDF report.")
+        else:
+            # Multi-metric cross-outlet matrix (e.g. >= 4 columns across >= 6 rows)
+            for ds in ledger.dataset_summaries:
+                cols = ds.get("columns", [])
+                if len(cols) >= 4 and int(ds.get("row_count", 0)) >= 6:
+                    reasons.append("Multi-metric breakdown table best presented in PDF with charts.")
+                    break
 
     should_build = explicit or (report_auto_generation and len(reasons) > 0)
     date_ranges = sorted({ds["date_range"] for ds in ledger.dataset_summaries if ds.get("date_range")})
