@@ -9,3 +9,9 @@ python-dotenv
 pytest
 google-genai
 sqlglot
+langgraph
+langgraph-checkpoint-sqlite
+aiosqlite
+python-telegram-bot
+reportlab
+matplotlib

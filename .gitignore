@@ -74,3 +74,10 @@ backups/
 *.sqlite
 *.sqlite3
 *.db
+*.sqlite-wal
+*.sqlite-shm
+
+# Runtime agent state and generated PDF reports
+data/runtime/
+data/generated_reports/
+*.pdf
