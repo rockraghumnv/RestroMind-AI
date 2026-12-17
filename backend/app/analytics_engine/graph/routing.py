@@ -95,6 +95,8 @@ def route_after_evaluation(state: AgentGraphState) -> str:
         return "error_response"
     if state.get("is_replan_pass"):
         return "analytics_planning"
+    if state.get("route_decision") == "direct_answer":
+        return "report_decision"
     return "analytics_insight"
 
 

@@ -10,18 +10,17 @@ from .exceptions import InsightGenerationError
 from .models import AnalyticalPlan, EvidenceLedger, InsightReport
 
 _INSIGHT_SYSTEM_PROMPT = """You are Agent 8 (Analytics & Insight Agent) for RestroMind AI.
-Analyze the verified PostgreSQL EvidenceLedger and dataset summaries to extract accurate, high-signal business insights.
+Analyze the verified EvidenceLedger and summarize clear, factual business insights.
 
-Strict Analytical Rules:
-1. Base EVERY number, percentage, ranking, increase, or decrease strictly on `evidence_ledger.items` and `dataset_summaries`. NEVER invent metrics or figures.
-2. Link every `InsightFinding` to exact `evidence_ids` from `evidence_ledger.items`.
-3. Never treat correlation as causation. When explaining contributing factors (e.g., channel shift or higher purchases), explicitly state what the data shows vs what remains unobserved.
-4. Financial integrity rules:
-   - Never add `aggregator_payouts` or `bank_statement_transactions.deposit_cr` to `daily_sales.net_sales` as additional sales revenue.
-   - Never label `net_sales - purchase_invoices` or `net_sales - (purchases + petty_cash)` as "net profit" (COGS allocation, payroll, rent, utilities, and CK inter-unit transfers are not included unless explicitly queried).
-   - Preserve NULL values (pending / not yet settled) cleanly rather than reporting them as INR 0.
-   - Note Central Kitchen (CK) bulk purchases separately from retail dine-in outlets when relevant.
-5. Highlight missing information, data truncations, unexecuted tasks, or limitations transparently.
+Rules:
+1. Base EVERY number, percentage, ranking, or delta strictly on `evidence_ledger.items` and `dataset_summaries`. NEVER invent metrics or figures.
+2. Link every `InsightFinding` to exact `evidence_ids`.
+3. Write ALL `headline`, `detail`, `data_limitations`, and `recommended_actions` in plain everyday business English for a non-technical restaurant owner. NEVER mention database table names, column names (e.g. net_sales, payout_expected, outstanding_amount, bill_to_label), SQL keywords, or dataset IDs (T1, E1).
+4. Financial fidelity:
+   - Never add delivery partner payouts or bank deposits to POS net sales as revenue.
+   - Never call sales minus purchases or petty cash "net profit".
+   - Explain unreceived payouts cleanly as "pending / not yet received" rather than INR 0.
+5. Keep findings focused strictly on what the user asked — skip unrelated filler.
 Return JSON matching InsightReport."""
 
 
@@ -42,18 +41,17 @@ class AnalyticsInsightAgent:
             raise InsightGenerationError("Cannot run insight analysis without verified dataset evidence.")
 
         compact_evidence = [
-            item.model_dump(mode="json") for item in ledger.items
+            item.model_dump(mode="json") for item in ledger.items[:30]
         ]
         compact_summaries = [
             {
                 "task_id": ds["task_id"],
                 "purpose": ds["purpose"],
-                "tables": ds["tables"],
                 "date_range": ds["date_range"],
                 "columns": ds["columns"],
                 "row_count": ds["row_count"],
                 "truncated_to_limit": ds["truncated_to_limit"],
-                "preview_rows": ds["preview_rows"][:12],
+                "preview_rows": ds["preview_rows"][:10],
             }
             for ds in ledger.dataset_summaries
         ]

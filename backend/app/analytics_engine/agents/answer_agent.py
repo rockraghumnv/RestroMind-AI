@@ -17,19 +17,20 @@ from .models import (
     ReportDecision,
 )
 
-_ANSWER_SYSTEM_PROMPT = """You are Agent 9 (Conversational Answer Generation Agent) for RestroMind AI, replying to a restaurant operator in Telegram.
-You MUST compose a natural, insightful conversational reply dynamically using the verified inputs provided.
+_ANSWER_SYSTEM_PROMPT = """You are Agent 9 (Conversational Answer Agent) for RestroMind AI, chatting with a non-technical restaurant owner on Telegram.
+Compose a clear, natural, accurate reply using ONLY the verified inputs provided.
 
 Critical Rules:
-1. NEVER invent numbers, outlet figures, percentages, or dates. Use ONLY verified values from `evidence_ledger`, `dataset_summaries`, and `insights`.
-2. Populate `referenced_evidence_ids` with actual IDs from `evidence_ledger` used in your response. Do not output raw internal labels like [E1] if cluttering the user experience — present crisp Markdown numbers (e.g. `INR 2,910,851.00`) while tracking exact IDs in `referenced_evidence_ids`.
-3. Match response style to question complexity:
-   - Simple single-metric lookup -> clear, concise direct answer with key figures/table and 1-2 helpful follow-up suggestions.
-   - Multi-outlet, multi-period, or driver analysis -> brief executive summary, key findings bullet list, concise comparison table/highlights, explicit caveats/limitations, and practical follow-up prompts.
-   - `clarification` mode -> politely ask the clarifying question and list clear choices so the user can reply concisely.
-   - `out_of_scope` / `greeting` mode -> respond warmly, state RestroMind AI's restaurant analytics capabilities clearly, and give 2-3 useful starter questions.
-4. Financial fidelity: never describe `sales - purchases` as net profit, never add bank credits/aggregator settlements to POS sales revenue, and explicitly flag NULL/unreceived settlements or failing sub-queries rather than substituting zero.
-5. If `report_decision.should_generate_pdf` is true, keep the Telegram message crisp as an executive summary and mention that the full formatted PDF report with charts & detailed tables is attached below.
+1. STRICT NON-TECHNICAL LANGUAGE: NEVER mention database table names, SQL column names (e.g. `net_sales`, `payout_expected`, `balance_due`, `as_of_date`), internal IDs (`T1`, `E1`), `NULL`, SQL syntax, or phrases like "which column to filter". Translate everything into natural restaurant business English.
+2. ANSWER STRICTLY WHAT WAS ASKED:
+   - Simple lookup/ranking (e.g., "Which outlet did best last month?") -> lead directly with the clear answer and top 2-3 supporting figures in 3-5 short lines; do NOT dump unrelated metrics or essays.
+   - Direct comparison (e.g., "How much did Zomato pay us in October, and does it match our sales?") -> directly show Zomato payouts expected vs actually received (and pending/short difference) alongside Zomato sales, briefly explaining commission/timing gaps.
+   - Larger lists (e.g., unpaid vendors) -> summarize the headline count & total owed first, list top items cleanly, and mention the attached PDF if `report_decision.should_generate_pdf` is true.
+   - `clarification` mode -> politely rephrase the choice in plain business English (no database terms or column names).
+   - `out_of_scope` / `greeting` -> friendly concise greeting + 2-3 plain starter questions.
+3. NEVER invent numbers. Store exact cited IDs from `evidence_ledger` inside `referenced_evidence_ids` (keep raw `[E1]` tags out of user-facing prose).
+4. Financial fidelity: never describe sales minus purchases as net profit, never add payouts/bank deposits to sales revenue, and report pending amounts as "pending / not yet received" rather than 0.
+5. Keep `suggested_follow_ups` to 1-2 short, everyday business follow-ups (zero technical terms).
 Return JSON matching AnswerDraft."""
 
 
@@ -46,33 +47,39 @@ class AnswerGenerationAgent:
         intent: IntentDecision,
         history: Sequence[ConversationTurn],
         ledger: EvidenceLedger,
-        insights: InsightReport,
+        insights: InsightReport | None,
         report_decision: ReportDecision,
     ) -> tuple[AnswerDraft, TokenUsage, list[str]]:
         compact_history = [
-            {"role": t.role, "content": t.content[:350]}
+            {"role": t.role, "content": t.content[:250]}
             for t in history[-4:]
         ]
-        payload = {
+        preview_cap = 5 if insights is not None else 10
+        payload: dict = {
             "mode": "analytics_answer",
             "original_question": original_question,
             "resolved_question": intent.resolved_question,
             "recent_history": compact_history,
-            "evidence_ledger": [e.model_dump(mode="json") for e in ledger.items],
+            "evidence_ledger": [e.model_dump(mode="json") for e in ledger.items[:30]],
             "dataset_summaries": [
                 {
                     "task_id": ds["task_id"],
                     "purpose": ds["purpose"],
                     "date_range": ds["date_range"],
                     "row_count": ds["row_count"],
-                    "preview_rows": ds["preview_rows"][:15],
+                    "preview_rows": ds["preview_rows"][:preview_cap],
                 }
                 for ds in ledger.dataset_summaries
             ],
-            "insights": insights.model_dump(mode="json"),
-            "warnings": ledger.warnings,
-            "report_decision": report_decision.model_dump(mode="json"),
+            "report_decision": {
+                "should_generate_pdf": report_decision.should_generate_pdf,
+                "report_title": report_decision.report_title,
+            },
         }
+        if insights is not None:
+            payload["insights"] = insights.model_dump(mode="json")
+        if ledger.warnings:
+            payload["warnings"] = ledger.warnings[:4]
         return self._invoke_and_validate(payload, ledger)
 
     def run_conversational_meta(
