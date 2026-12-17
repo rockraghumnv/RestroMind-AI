@@ -7,3 +7,5 @@ psycopg
 alembic
 python-dotenv
 pytest
+google-genai
+sqlglot
