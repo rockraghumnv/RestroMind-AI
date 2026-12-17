@@ -86,10 +86,14 @@ class TelegramAnalyticsHandlers:
         user = update.effective_user
         if chat is None or user is None or chat.type != "private":
             return
-        allowed = user.id in self._bot_cfg.allowed_user_ids
+        if self._bot_cfg.allow_public_access:
+            status = "public access enabled"
+        else:
+            allowed = user.id in self._bot_cfg.allowed_user_ids
+            status = "authorized" if allowed else "not allowlisted"
         await _send_safe_text(
             update,
-            f"Your Telegram user ID: `{user.id}`\nAllowlist status: `{'authorized' if allowed else 'not allowlisted'}`",
+            f"Your Telegram user ID: `{user.id}`\nAllowlist status: `{status}`",
         )
 
     async def cmd_start(self, update: Update, _context: ContextTypes.DEFAULT_TYPE) -> None:

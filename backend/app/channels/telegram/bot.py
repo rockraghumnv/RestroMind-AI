@@ -58,7 +58,12 @@ def create_telegram_application() -> Application:
     bot_cfg = TelegramBotConfig.from_env()
     runtime_cfg = AgentRuntimeConfig.from_env()
 
-    if not bot_cfg.allowed_user_ids:
+    if bot_cfg.allow_public_access:
+        logger.info(
+            "TELEGRAM_ALLOW_PUBLIC is enabled: any non-bot user in a private chat can access tenant %s.",
+            bot_cfg.default_tenant_id,
+        )
+    elif not bot_cfg.allowed_user_ids:
         logger.warning(
             "TELEGRAM_ALLOWED_USER_IDS is empty: all private chat requests except /id will be denied fail-closed."
         )

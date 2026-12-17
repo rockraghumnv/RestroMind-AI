@@ -75,6 +75,8 @@ def check_private_and_allowlisted(
         return False, "RestroMind AI is enabled for private direct chats only."
     if user.is_bot:
         return False, "Bot accounts are not permitted."
+    if config.allow_public_access:
+        return True, None
     if not config.allowed_user_ids:
         return False, (
             "Access denied: TELEGRAM_ALLOWED_USER_IDS is empty. "

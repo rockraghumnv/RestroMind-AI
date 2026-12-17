@@ -57,6 +57,7 @@ class TelegramBotConfig:
     default_tenant_id: str
     user_tenant_map: dict[int, str]
     max_concurrent_requests: int
+    allow_public_access: bool = False
 
     @classmethod
     def from_env(cls) -> "TelegramBotConfig":
@@ -67,7 +68,10 @@ class TelegramBotConfig:
                 "TELEGRAM_BOT_TOKEN is not set in .env or environment. Create a bot via @BotFather and set TELEGRAM_BOT_TOKEN."
             )
 
-        allowed = _parse_allowed_user_ids(os.getenv("TELEGRAM_ALLOWED_USER_IDS"))
+        raw_allowed = (os.getenv("TELEGRAM_ALLOWED_USER_IDS") or "").strip()
+        raw_public = (os.getenv("TELEGRAM_ALLOW_PUBLIC") or "").strip().lower()
+        allow_public = raw_public in {"1", "true", "yes", "on"} or raw_allowed == "*"
+        allowed = frozenset() if raw_allowed == "*" else _parse_allowed_user_ids(raw_allowed)
         default_tenant = (os.getenv("TELEGRAM_DEFAULT_TENANT_ID") or "").strip()
         if not default_tenant:
             raise TelegramConfigError(
@@ -86,6 +90,7 @@ class TelegramBotConfig:
             default_tenant_id=default_tenant,
             user_tenant_map=_parse_user_tenant_map(os.getenv("TELEGRAM_USER_TENANT_MAP")),
             max_concurrent_requests=concurrency,
+            allow_public_access=allow_public,
         )
 
     def masked_token_preview(self) -> str:
