@@ -1,0 +1,30 @@
+[Unit]
+Description=RestroMind AI LangGraph Multi-Agent Telegram Analytics Bot
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=restromind
+Group=restromind
+WorkingDirectory=/opt/restromind-ai
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/opt/restromind-ai/.env
+ExecStart=/opt/restromind-ai/.venv/bin/python /opt/restromind-ai/scripts/run_telegram_bot.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=restromind-telegram
+
+# Hardening controls
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/restromind /opt/restromind-ai/data
+
+[Install]
+WantedBy=multi-user.target
