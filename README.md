@@ -1,95 +1,85 @@
 # RestroMind AI
 
-RestroMind AI is an intelligent, multi-tenant restaurant operations and financial analytics platform. It ingests raw operational Excel/CSV exports into PostgreSQL, grounds schema semantics without vector databases, and orchestrates a **LangGraph multi-agent analytics chatbot** on Telegram with **Matplotlib + ReportLab PDF reporting** deployed on AWS EC2.
+RestroMind AI is an intelligent restaurant analytics assistant built for restaurant owners and operations teams. You can ask everyday business questions in plain English through **Telegram**, get clear verified answers and charts, and download easy-to-read **PDF reports** whenever a table or comparison needs deeper detail.
 
 ---
 
-## Approach
+## Why a Relational Database (and Not a Vector Database)?
 
-1. **Normalized Multi-Tenant PostgreSQL Foundation (`backend/app/database/`, `backend/app/ingestion/`)**
-   - Stores operational exports across **15 application tables** (plus `alembic_version`) in **PostgreSQL 18.7** using exact `NUMERIC` precision for monetary columns (never `FLOAT`).
-   - Preserves strict accounting boundaries: POS/aggregator `daily_sales`, B2B `catering_invoices`, settlement `aggregator_payouts`, `purchase_invoices` (consolidated Central Kitchen `CK` outlet preserving original `bill_to_label`), point-in-time `vendor_payable_snapshots`, `petty_cash_expenses`, `cash_upi_variances`, and ledger-only `bank_statement_transactions`.
-
-2. **Database Knowledge Layer (`backend/app/analytics_engine/context/`)**
-   - `SchemaInspector`, `SchemaCatalog`, `RelationshipMapper`, and `BusinessGlossary` extract real SQLAlchemy/PostgreSQL structural metadata, composite `(tenant_id, ...)` foreign keys, join-path ambiguity/fan-out warnings, and domain definitions via deterministic `ContextBuilder` (zero vector databases or document RAG).
-
-3. **Dynamic SQL, AST Validation & Read-Only Execution (`generation/`, `providers/`, `execution/`)**
-   - `QuestionAnalyzer`, `ContextAnalyzer` (`analyze_local()` + LLM fallback), and `SQLGenerator` (`GeminiProvider` + `RetryPolicy`, `MockLLMProvider` for offline tests) generate parameterized PostgreSQL queries dynamically.
-   - `SQLAstValidator` (`SQLGlot`) enforces read-only `SELECT`/`WITH`, table/column allowlisting, top-level/CTE/subquery/`INNER JOIN` `:tenant_id` scoping, and `LIMIT <= 500` before `ReadOnlyPostgreSQLExecutor` runs queries under `SET TRANSACTION READ ONLY` with `statement_timeout = 10000` and mandatory `ROLLBACK`.
-
-4. **LangGraph Multi-Agent Orchestration, Telegram & PDF Delivery (`agents/`, `graph/`, `reporting/`, `channels/telegram/`)**
-   - A compiled `StateGraph` (`workflow.py`) backed by SQLite thread checkpoints (`AsyncSqliteSaver`) coordinates specialist agents dynamically:
-     - **LLM Agents (Gemini Free Tier)**: Conversation & Intent (`intent_agent.py`), Analytics Planning for 1–4 SQL tasks (`planning_agent.py`), SQL Generation & Repair (`sql_agent.py`, `sql_repair_agent.py`), Analytics & Insight (`insight_agent.py`), Conversational Answer Generation (`answer_agent.py`, no template fallback), and Report Content (`report_agent.py`).
-     - **Deterministic Python Services**: Context Retrieval (`context_agent.py`), SQLGlot Validation, Read-Only Execution, Hybrid Result Evaluation + `EvidenceLedger` calculation (`result_evaluator.py`, `evidence.py`), Charting (`chart_generator.py`), and PDF generation (`pdf_builder.py`, `report_service.py`).
-   - Telegram long polling (`scripts/run_telegram_bot.py`) enforces private chats only, numeric allowlists (`TELEGRAM_ALLOWED_USER_IDS`), and server-resolved tenant IDs (`restromind_auth` on `tenants` only; `restromind_ro` `SELECT`-only on the 14 permitted analytics tables).
+We use a relational database (PostgreSQL) instead of a vector database because restaurant operations and financial records are strictly structured and interconnected across outlets, sales, vendors, invoices, payouts, and bank transactions, requiring exact math and verified table relationships rather than approximate similarity search.
 
 ---
 
-## How We Check the Numbers
+## How It Works (Simple Overview)
 
-Every number produced by RestroMind AI passes through **five independent verification layers**:
+1. **Structured Restaurant Database**
+   - All business records (outlets, daily sales, catering invoices, Swiggy/Zomato payouts, vendor purchases, pending vendor payables, petty cash, and bank statements) are stored in **PostgreSQL** across **15 application tables**.
+   - Every monetary amount uses exact decimal precision (never approximate floating-point math), and each restaurant chain's data is kept strictly separated.
 
-1. **Ingestion Reconciliation (`backend/app/ingestion/reconciler.py`)**
-   - Compares PostgreSQL totals directly against the workbook's `Summary` control sheet (`34/34` reconciliation checks passed during initial import), while retaining `57` review-flagged rows and `NULL` fields intact rather than altering or fabricating source figures.
+2. **Smart AI Analytics Workflow**
+   - Powered by **LangGraph** and **Google Gemini** (`gemini-3.5-flash-lite`), the assistant understands your question, checks which restaurant tables are needed, writes safe database queries on the fly, verifies every result, and explains the numbers in plain business English.
+   - Multi-step questions (like comparing months or checking why sales changed) are automatically planned into smaller checks before forming the final answer.
+   - When a question returns a large table or multi-outlet breakdown, the system automatically creates charts and attaches a clean **PDF summary report**.
 
-2. **AST Security & Anti-Fan-Out SQL Rules (`sql_validator.py`, `prompts.py`)**
-   - `SQLAstValidator` rejects DML/DDL, multi-statements, unpermitted tables (`tenants`), missing bind parameters, and tenant bypasses (`OR 1=1`, fake CTE `tenant_id` literals).
-   - Multi-fact comparisons pre-aggregate each `1:N` table in separate CTEs by `(tenant_id, outlet_id)` before joining `outlets`; `aggregator_payouts` settlements and bank `deposit_cr` are never summed with `daily_sales.net_sales`; `vendor_payable_snapshots` filter to a single `as_of_date`; `is_opening_balance = TRUE` rows are excluded from bank flows; unreceived `NULL` settlements (`18` rows) remain `NULL`.
+3. **Safe, Read-Only Data Access**
+   - Every generated query is checked before running to make sure it can only **read** data (no edits, deletes, or structural changes are allowed), runs under a restricted read-only database user, and is strictly locked to your restaurant's ID.
 
-3. **Restricted Read-Only Execution (`readonly_executor.py`)**
-   - Injects `tenant_id` strictly server-side into bound parameters, blocks owner/superuser roles when running with `restromind_ro`, activates `SET TRANSACTION READ ONLY` + `statement_timeout`, and rolls back cleanly.
-
-4. **Python Evidence Ledger & Citation Validation (`evidence.py`)**
-   - `build_evidence_ledger` computes `Decimal` sums, row counts, and `INR` formatting directly in Python into indexed `EvidenceItem` records (`E1..EN`), keeping full datasets local for charts and PDF tables.
-   - `validate_insight_citations`, `validate_answer_citations`, and `validate_report_citations` strip nonexistent `evidence_ids` and ensure every PDF chart maps to executed tasks and returned columns.
-
-5. **Automated Suite, Live Benchmark Baselines & Cloud Parity**
-   - Automated tests (`87 passed`) verify schema sync, join fan-out prevention, composite FK tenant isolation, provider retries, and AST security rules.
-   - Live Q1–Q4 benchmarks verified Gemini outputs against independent PostgreSQL baselines (`one_call` and `two_call` `4/4 PASS`).
-   - Production EC2 migration verified exact database parity with local `restromind_dev` (`16` tables, `5,968` total rows, Oct 2026 net sales `16,375,119.00`, Nov 2026 net sales `14,588,351.00`, purchases `10,793,153.30`, petty cash `110,770.00`, and `18` `NULL` payouts).
+4. **How We Check the Numbers**
+   - **Data import checks**: Imported spreadsheets are balanced against the workbook's `Summary` control sheet (`34/34` checks passed), while missing or unconfirmed items stay honestly marked as pending rather than guessed or filled with zeros.
+   - **No double-counting**: Bank deposits and Swiggy/Zomato payouts are kept separate from POS sales revenue so money transfers are never counted twice as extra sales.
+   - **Exact Python calculations**: Totals, differences, and percentages are calculated in Python directly from the database rows before writing the final answer or PDF.
+   - **Automated tests**: `87` automated tests check database relationships, tenant separation, security rules, and AI workflow behavior.
 
 ---
 
-## Technology Stack
+## Data Ingestion (Additional Feature)
 
-- **Orchestration & LLM**: LangGraph (`StateGraph`, `AsyncSqliteSaver`), Google Gen AI SDK (`gemini-3.5-flash-lite`)
-- **Database & Security**: PostgreSQL 18.7, SQLAlchemy 2.x, Psycopg, Alembic, SQLGlot
-- **Data Processing & Ingestion**: Pandas, OpenPyXL, Pydantic
-- **Bot & Reporting**: `python-telegram-bot` (async long polling), Matplotlib (`Agg`), ReportLab
-- **Deployment & Tooling**: Ubuntu systemd, UFW, Python `venv` / `uv`, `pytest`
+In addition to the Telegram analytics chatbot, this project includes a standalone **Excel/CSV Data Ingestion Pipeline** (`backend/app/ingestion/`). It reads raw or cleaned multi-sheet restaurant spreadsheets, standardizes outlet and vendor names, validates mixed date formats, reconciles totals against summary sheets, and safely loads records into PostgreSQL without creating duplicates.
+
+### How to Run Data Ingestion
+
+1. Make sure your virtual environment is active and `.env` points to your PostgreSQL database (`DATABASE_URL`).
+2. Run a **Dry Run** first to inspect the spreadsheet, check date parsing, and verify financial reconciliation **without writing to PostgreSQL**:
+   ```bash
+   .venv/bin/python -m backend.app.ingestion.cli \
+     --file data/processed/restaurant_cleaned_v2.xlsx \
+     --tenant-code NAMMA_OOTA \
+     --tenant-name "Namma Oota Kitchens Pvt Ltd" \
+     --mode dry_run
+   ```
+3. Once the dry-run report looks good, run the **Actual Import** (requires `--approve`):
+   ```bash
+   .venv/bin/python -m backend.app.ingestion.cli \
+     --file data/processed/restaurant_cleaned_v2.xlsx \
+     --tenant-code NAMMA_OOTA \
+     --tenant-name "Namma Oota Kitchens Pvt Ltd" \
+     --mode import \
+     --approve
+   ```
+   - Optional flags:
+     - `--date-order DMY` (default) or `STRICT` for date parsing.
+     - `--on-duplicate error` (default) or `skip` to safely ignore an already-imported file.
+   - Detailed ingestion reports are saved automatically under `logs/ingestion_reports/`.
 
 ---
 
-## Project Directory Structure
+## Project Structure
 
 ```text
 RestroMind-AI/
-├── backend/
-│   └── app/
-│       ├── analytics_engine/
-│       │   ├── context/       # SchemaInspector, SchemaCatalog, RelationshipMapper, BusinessGlossary, ContextBuilder
-│       │   ├── generation/    # QuestionAnalyzer, ContextAnalyzer, SQLGenerator, LocalCache, Pipeline
-│       │   ├── providers/     # LLMProvider ABC, GeminiProvider, MockLLMProvider, RetryPolicy
-│       │   ├── execution/     # SQLAstValidator (SQLGlot) & ReadOnlyPostgreSQLExecutor
-│       │   ├── agents/        # Specialist LLM & Python agents + EvidenceLedger
-│       │   └── graph/         # LangGraph StateGraph, routing, nodes & AsyncSqliteSaver checkpoints
-│       ├── channels/
-│       │   └── telegram/      # Allowlist auth, tenant resolver, async handlers & bot wiring
-│       ├── reporting/         # Headless Matplotlib charts & ReportLab PDF builder
-│       ├── database/          # SQLAlchemy 2.x models & connection lifecycle
-│       └── ingestion/         # Excel/CSV inspector, normalizer, validator, reconciler & loader
-├── deploy/
-│   ├── env.production.template
-│   ├── postgres/setup_roles_template.sql
-│   └── systemd/restromind-telegram.service
-├── docs/                      # Architecture, schema, security, ingestion & deployment docs
+├── backend/app/
+│   ├── database/          # Database connection and table definitions
+│   ├── ingestion/         # Additional feature: Excel/CSV reader, validator, reconciler & loader
+│   ├── analytics_engine/  # AI agents, schema guide, SQL generator, validator & LangGraph workflow
+│   ├── channels/telegram/ # Telegram bot login checks and chat handlers
+│   └── reporting/         # Charts and PDF report builder
+├── deploy/                # Production server templates (systemd & PostgreSQL roles)
+├── docs/                  # Detailed architecture, database, ingestion & deployment guides
 ├── scripts/
-│   ├── run_telegram_bot.py    # Production & local Telegram bot entrypoint
-│   └── test_gemini_sql_generation.py
-├── sql/migrations/            # Verified analytical queries & Alembic scripts
-├── tests/                     # Offline unit & PostgreSQL integration tests
+│   └── run_telegram_bot.py
+├── sql/migrations/        # Database migrations and verified analytical SQL
+├── tests/                 # Automated test suite
 ├── .env.example
-├── .gitignore
 ├── README.md
 └── requirements.txt
 ```
@@ -98,31 +88,30 @@ RestroMind-AI/
 
 ## Quick Start
 
-### Local Development
-1. Create a virtual environment and install dependencies:
+1. **Create a Python virtual environment and install packages:**
    ```bash
    python3 -m venv .venv
    .venv/bin/pip install -r requirements.txt
    ```
-2. Configure environment variables:
+2. **Set up your environment file:**
    ```bash
    cp .env.example .env
    ```
-3. Run offline/database tests or launch the Telegram bot locally:
+   Fill in your PostgreSQL connection details, Gemini API key, and Telegram bot token inside `.env`.
+3. **Run the automated test suite:**
    ```bash
    .venv/bin/pytest -W error -v tests/
+   ```
+4. **Start the Telegram bot locally:**
+   ```bash
    .venv/bin/python scripts/run_telegram_bot.py
    ```
 
-### Documentation Index
-- LangGraph & Agentic Architecture: `docs/langgraph-agentic-analytics-architecture.md`
-- Telegram Local Development Guide: `docs/telegram-agentic-chat-local-development.md`
-- AWS EC2 Production Deployment: `docs/aws-production-deployment.md`
-- Database Knowledge & Security Policy: `docs/database-design.md`, `docs/sql-security-policy.md`
-
 ---
 
-## Git & Secret Hygiene
-- Default branch: `main`.
-- Never commit `.env`, `.env.*` (except `.env.example`), database dumps, runtime SQLite checkpoints (`data/runtime/`), generated PDFs (`data/generated_reports/`), logs (`logs/`), or raw/processed business spreadsheets (`data/raw/`, `data/processed/`, `data/rejected/`).
-- Run `git status` and `git check-ignore -v <file>` before committing.
+## Useful Documentation
+
+- **Ingestion Guide & Mapping**: `docs/ingestion-architecture.md`, `docs/ingestion-mapping.md`
+- **Telegram Local Setup**: `docs/telegram-agentic-chat-local-development.md`
+- **AWS EC2 Production Deployment**: `docs/aws-production-deployment.md`
+- **Database Design & Security**: `docs/database-design.md`, `docs/sql-security-policy.md`
