@@ -4,7 +4,7 @@ RestroMind AI is an intelligent restaurant analytics assistant built for restaur
 
 ### Live Links
 - **Live Demo Video**: [Watch Demo on YouTube](https://youtu.be/Ua9zS4RUt9s)
-- **Live Telegram Bot**: [Chat with @RestroMind_AI_bot](https://web.telegram.org/k/#@RestroMind_AI_bot)
+- **Live Telegram Bot**: [Chat with @RestroMind_AI_bot](https://t.me/RestroMind_AI_bot) (`@RestroMind_AI_bot`)
 
 ---
 
